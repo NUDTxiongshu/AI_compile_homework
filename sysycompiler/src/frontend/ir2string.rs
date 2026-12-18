@@ -26,6 +26,10 @@ pub trait Display {
 impl Context {
     pub fn get_ir_string(&self) -> String {
         let mut ir = String::new();
+        for region in &self.vector_regions {
+            ir += &format!("; <4 x float> {} step={:?} finish={:?}
+", region.name, region.step, region.finish);
+        }
         for decl in self.syslibdecls.iter() {
             ir += &format!(
                 "declare {} @{}(",

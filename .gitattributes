@@ -1,3 +1,5 @@
 "/sysycompiler/testcase/final_performance/03_sort2.in" filter=lfs diff=lfs merge=lfs -text
 "/sysycompiler/testcase/final_performance/shuffle2.in" filter=lfs diff=lfs merge=lfs -text
 "/sysycompiler/testcase/performance/03_sort2.in" filter=lfs diff=lfs merge=lfs -text
+/sysycompiler/testbench/stage_c/*.sh text eol=lf
+/datasets/caltech101/manifests/matrices.csv text eol=lf

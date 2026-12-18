@@ -118,7 +118,7 @@ def compile_and_run(
         flags.append("-tensor")
     else:
         flags.extend(["-tensor-opt", variant.lower()])
-        if tile_override and variant in ("L", "FL"):
+        if tile_override and variant in ("L", "FL", "V"):
             flags.extend(["-tensor-tile", tile_override])
     if o1:
         flags.append("-O1")

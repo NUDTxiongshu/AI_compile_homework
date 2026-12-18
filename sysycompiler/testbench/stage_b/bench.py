@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Formal Stage B benchmark runner complying with PROJECT_PLAN Section 4.
+"""Formal Stage B/C benchmark runner complying with PROJECT_PLAN Section 4.
 
 Features:
 - Pure MatMul cases: S, T, T0, L (no fusion group on pure MatMul)
@@ -112,7 +112,7 @@ def build_variant(work: Path, src_s: str, src_t: str, variant: str, inputs: dict
     return dict(exe=exe, temp_bytes=temp_bytes, total_buffer_bytes=total_buffer_bytes, **stats)
 
 
-def run_once(exe: Path, payload: bytes, ref: np.ndarray, reps: int) -> dict:
+def run_once(exe: Path, payload: bytes, ref: np.ndarray, reps: int, capture: Path | None = None) -> dict:
     t0 = time.monotonic_ns()
     p = sp.run([QEMU, str(exe), str(reps)], input=payload, capture_output=True, check=True, timeout=300)
     wall_ns = time.monotonic_ns() - t0
@@ -120,11 +120,13 @@ def run_once(exe: Path, payload: bytes, ref: np.ndarray, reps: int) -> dict:
     if actual.size != ref.size:
         raise AssertionError(f"size mismatch {actual.size} != {ref.size}")
     actual = actual.reshape(ref.shape)
-    if not np.isfinite(actual).all():
+    if not np.isfinite(actual).all() or not np.isfinite(ref).all():
         raise AssertionError("non-finite output")
     diff = np.abs(actual - ref)
     tol = 1e-4 + 1e-4 * np.abs(ref)
     passed = bool(np.all(diff <= tol))
+    if capture is not None and passed:
+        np.save(capture, actual, allow_pickle=False)
     idx_flat = int(np.argmax(diff))
     row, col = np.unravel_index(idx_flat, ref.shape)
     max_abs = float(diff[row, col])
@@ -229,13 +231,21 @@ def quartiles(values: list[float]) -> tuple[float, float, float, float]:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--neon", action="store_true", help="Stage C: include V and save checked outputs")
     parser.add_argument("--out", type=Path, default=ROOT / "target/stage_b/bench_v2")
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--repeat", type=int, default=10)
     parser.add_argument("--target-ms", type=float, default=10.0)
     args = parser.parse_args()
 
+    stage = "C" if args.neon else "B"
+    if args.neon and (args.warmup < 3 or args.repeat < 10 or args.target_ms <= 0):
+        parser.error("Stage C requires >=3 warmups, >=10 samples and a positive target")
     out = args.out
+    if args.neon and out == ROOT / "target/stage_b/bench_v2":
+        out = ROOT / "target/stage_c/bench"
+    if args.neon and out.exists() and any(out.iterdir()):
+        parser.error("choose a fresh --out directory for Stage C")
     out.mkdir(parents=True, exist_ok=True)
     bin_root = out / "bin"
     bin_root.mkdir(parents=True, exist_ok=True)
@@ -244,7 +254,7 @@ def main():
     raw_rows = []
     summary_rows = []
     t_all = time.monotonic_ns()
-    record("Stage B bench start", json.dumps(dict(out=str(out), warmup=args.warmup, repeat=args.repeat, cases=len(cases)), ensure_ascii=False))
+    record(f"Stage {stage} bench start", json.dumps(dict(out=str(out), warmup=args.warmup, repeat=args.repeat, cases=len(cases)), ensure_ascii=False))
 
     for c in cases:
         cid = c["case_id"]
@@ -254,6 +264,10 @@ def main():
         src_t = vb.emit_source(c["inputs"], c["steps"], tensor=True)
         payload = b"".join(a.astype("<f4").tobytes() for a in c["inputs"].values())
 
+        if args.neon:
+            c["variants"] += ("V",)
+            np.save(cdir / "reference.npy", c["ref"], allow_pickle=False)
+            np.savez(cdir / "inputs.npz", **c["inputs"])
         built = {}
         for v in c["variants"]:
             built[v] = build_variant(cdir, src_s, src_t, v, c["inputs"], c["ref"].size)
@@ -261,8 +275,21 @@ def main():
         built["S"]["temp_bytes"] = built["T"]["temp_bytes"]
         built["S"]["total_buffer_bytes"] = built["T"]["total_buffer_bytes"]
 
-        # Verify all variants once and calibrate inner_reps using the fastest expected variant (FL or L)
+        # Validate every configuration before collecting any samples for this case.
         fastest = "FL" if "FL" in built else "L"
+        if args.neon:
+            probes = {}
+            for v, binary in built.items():
+                probe = run_once(binary["exe"], payload, c["ref"], 1, cdir / f"{v}.npy")
+                if not probe["passed"]:
+                    raise AssertionError(f"{cid} {v} failed before timing: {probe}")
+                probes[v] = probe["kernel_ns"]
+                assembly = (cdir / f"{v}.s").read_text()
+                binary["vector_ops"] = len(re.findall(r"(?m)^\s+f(?:mul|add|max) v\d+\.4s", assembly))
+                binary["vector_slots"] = len(re.findall(r"(?m)^\s+str q\d+, \[sp", assembly))
+                if v == "V" and (not binary["vector_ops"] or "fmla " in assembly):
+                    raise AssertionError(f"{cid} unexpected NEON code")
+            fastest = min(probes, key=probes.get)
         inner_reps = choose_inner_reps(built[fastest]["exe"], payload, c["ref"], target_ms=args.target_ms)
         print(f"[BENCH] {cid} ({c['shape_desc']}) variants={c['variants']} inner_reps={inner_reps}", flush=True)
 
@@ -334,6 +361,9 @@ def main():
                 speedup_vs_F=round(medians["F"] / med, 4) if "F" in medians else "",
                 speedup_vs_L=round(medians["L"] / med, 4) if "L" in medians else "",
             )
+            if args.neon:
+                row.update(asm_vector_arithmetic=b["vector_ops"], asm_q_stack_stores=b["vector_slots"],
+                           speedup_vs_FL=round(medians["FL"] / med, 4) if "FL" in medians else "")
             summary_rows.append(row)
             print(
                 f"  {v:2s}: median={med/1e6:8.3f} ms (IQR={iqr/1e6:6.3f} ms) | "
@@ -354,10 +384,10 @@ def main():
 
     elapsed_s = (time.monotonic_ns() - t_all) / 1e9
     record(
-        "Stage B bench complete",
+        f"Stage {stage} bench complete",
         json.dumps(dict(out=str(out), cases=len(cases), raw_samples=len(raw_rows), elapsed_s=round(elapsed_s, 2)), ensure_ascii=False),
     )
-    print(f"STAGE_B_BENCH_COMPLETE: {len(cases)} cases, {len(raw_rows)} samples, elapsed={elapsed_s:.1f}s -> {out}")
+    print(f"STAGE_{stage}_BENCH_COMPLETE: {len(cases)} cases, {len(raw_rows)} samples, elapsed={elapsed_s:.1f}s -> {out}")
 
 
 if __name__ == "__main__":

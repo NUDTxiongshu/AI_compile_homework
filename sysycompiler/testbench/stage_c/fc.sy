@@ -1,0 +1,6 @@
+tensor X[3][5];
+tensor W[5][7];
+tensor b[7];
+tensor P[3][7] = X @ W;
+tensor A[3][7] = P + b;
+tensor Y[3][7] = relu(A);

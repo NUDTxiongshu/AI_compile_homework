@@ -1,4 +1,4 @@
-//! Lower `LoopProgram` to the compiler's scalar SSA IR.
+//! Lower `LoopProgram` to the scalar SSA with optional four-lane vector regions.
 //!
 //! Supports:
 //! - `ScheduleKind::Default` (`T0` and `F`): naive `i-j-k` with post-reduction epilogue.
@@ -9,7 +9,8 @@
 use super::{
     ir::{
         basicblock::BasicBlock,
-        context::Context,
+        context::{Context, FunctionDecl},
+        vector::{self, Region},
         function::Function,
         global::Global,
         instruction::{BinaryOp, FCompCond, ICompCond, Instruction, MemAccessOp},
@@ -24,6 +25,7 @@ use crate::utils::linked_list::LinkedListContainer;
 type BufferRef = (Value, Typ);
 
 struct Builder {
+    neon: bool,
     ctx: Context,
     func: Function,
     block: BasicBlock,
@@ -69,6 +71,21 @@ impl Builder {
     fn binary(&mut self, op: BinaryOp, typ: Typ, a: Value, b: Value) -> Value {
         let inst = Instruction::binary(&mut self.ctx, op, typ, a, b);
         self.result(inst)
+    }
+
+    // Outlined vector regions are effectful calls in the scalar CFG. This
+    // keeps scalar liveness, scheduling and AAPCS64 argument moves intact.
+    fn vector_call(&mut self, matmul: bool, ep: Epilogue, mut args: Vec<Value>, buffers: &[BufferRef], j: Value) {
+        if let Some(bias) = ep.bias_buf() {
+            args.push(self.address(buffers[bias], j));
+        }
+        let region = Region::new(self.ctx.vector_regions.len(), matmul, ep);
+        let name = region.name.clone();
+        let parameters_typ = args.iter().map(|a| a.kind(&self.ctx)).collect();
+        self.ctx.add_funcdecl(FunctionDecl { name: name.clone(), parameters_typ, return_type: self.void });
+        self.ctx.vector_regions.push(region);
+        let inst = Instruction::call(&mut self.ctx, self.void, name, args);
+        self.emit(inst);
     }
 
     fn enter(&mut self, block: BasicBlock) {
@@ -291,10 +308,21 @@ impl Builder {
             let x_tile_start = b.binary(BinaryOp::Add, b.int, x_row, k_start);
             let x_tile_end = b.binary(BinaryOp::Add, b.int, x_row, k_end);
 
-            // 1) 4-column contiguous main loop (Stage C 4xFP32 NEON target).
+            // 1) 4-column contiguous main loop (optional 4xFP32 NEON region).
             if mm.vec_hint.main_end > 0 {
                 b.for_range(j_start, j_vec_end, VEC_LANES, |b, j| {
                     let y0 = b.binary(BinaryOp::Add, b.int, y_row, j);
+                    if b.neon && vector::legal(&mm.vec_hint, mm.n, true, mm.epilogue) {
+                        let w_start = b.binary(BinaryOp::Add, b.int, k0_n, j);
+                        let count = b.binary(BinaryOp::Sub, b.int, k_end, k_start);
+                        let args = vec![
+                            b.address(dst, y0), b.address(lhs, x_tile_start), b.address(rhs, w_start),
+                            count, n_const, k_start,
+                        ];
+                        let ep = if multi_k { Epilogue::None } else { mm.epilogue };
+                        b.vector_call(true, ep, args, buffers, j);
+                        return;
+                    }
                     let y1 = b.binary(BinaryOp::Add, b.int, y0, one);
                     let y2 = b.binary(BinaryOp::Add, b.int, y0, two);
                     let y3 = b.binary(BinaryOp::Add, b.int, y0, three);
@@ -497,6 +525,11 @@ impl Builder {
             if mm.vec_hint.main_end > 0 {
                 b.for_range(j_start, j_vec_end, VEC_LANES, |b, j| {
                     let y0 = b.binary(BinaryOp::Add, b.int, y_row, j);
+                    if b.neon && vector::legal(&mm.vec_hint, mm.n, true, mm.epilogue) {
+                        let ptr = b.address(dst, y0);
+                        b.vector_call(false, mm.epilogue, vec![ptr, ptr], buffers, j);
+                        return;
+                    }
                     let y1 = b.binary(BinaryOp::Add, b.int, y0, one);
                     let y2 = b.binary(BinaryOp::Add, b.int, y0, two);
                     let y3 = b.binary(BinaryOp::Add, b.int, y0, three);
@@ -632,6 +665,11 @@ impl Builder {
                     if ew.vec_hint.main_end > 0 {
                         b.for_range(zero_i, n_vec, VEC_LANES, |b, j| {
                             let idx0 = b.binary(BinaryOp::Add, b.int, row_base, j);
+                            if b.neon && vector::legal(&ew.vec_hint, ew.cols, false, ew.epilogue) {
+                                let args = vec![b.address(dst, idx0), b.address(src, idx0)];
+                                b.vector_call(false, ew.epilogue, args, buffers, j);
+                                return;
+                            }
                             let idx1 = b.binary(BinaryOp::Add, b.int, idx0, one);
                             let idx2 = b.binary(BinaryOp::Add, b.int, idx0, two);
                             let idx3 = b.binary(BinaryOp::Add, b.int, idx0, three);
@@ -679,7 +717,7 @@ impl Builder {
     }
 }
 
-pub fn lower(prog: &LoopProgram) -> Context {
+pub fn lower(prog: &LoopProgram, neon: bool) -> Context {
     let mut gen_ctx = IrGenContext::default();
     gen_ctx.ctx.set_target(8);
     gen_ctx.symboltable.enter_scope();
@@ -693,7 +731,7 @@ pub fn lower(prog: &LoopProgram) -> Context {
     func.push_back(&mut ctx, entry).unwrap();
     let fzero_c = ConstantValue::float32(&mut ctx, 0.0);
     let fzero = Value::constant(&mut ctx, fzero_c);
-    let mut b = Builder { ctx, func, entry, block: entry, int, float, void, fzero };
+    let mut b = Builder { neon, ctx, func, entry, block: entry, int, float, void, fzero };
 
     let mut buffers = Vec::with_capacity(prog.buffers.len());
     for decl in &prog.buffers {
