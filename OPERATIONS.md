@@ -349,3 +349,16 @@
 - 21:23:51 【Stage B V2.0 冻结】分支 b/optimize-v2 代码提交 96f6e4a 完成全部验证：Rust 单测 25/25、Stage B 全矩阵端到端 260/260 (worst max_abs=0.0)、原语义集 24/24、原 SysY 回归 360/360、正式 3+10 轮交错计时 10 组 676 样本全部 max_abs=0.0、Caltech-101 抽检 9/9 通过；归档 testbench/stage_b/v2_results/ 并交付 HANDOFF_V2.md 与 REPORT_CH2_TECH_DETAILS.md。
 - 21:41:16 【Stage B full-caltech start】{"out": "target/st/v2-full-caltech-20261215", "cases": 1500, "variants": ["T", "L"], "mode": "O1"}
 - 21:58:06 【Stage B full-caltech complete】{"out": "target/st/v2-full-caltech-20261215", "cases": 1500, "passed": 1500, "failed": 0, "cached": 0, "build_s": 59.0, "run_s": 950.4, "all": {"cases": 1500, "passed": 1500, "total_macs": 67716220920, "T_kernel_s": 449.757, "L_kernel_s": 383.23, "T_wall_s": 474.164, "L_wall_s": 407.557, "total_kernel_speedup_T_over_L": 1.1736, "T_MMAC_per_s": 150.56, "L_MMAC_per_s": 176.7, "case_speedup_median": 0.9701, "case_speedup_q1": 0.9444, "case_speedup_q3": 1.1614, "case_speedup_min": 0.4399, "case_speedup_max": 1.5408, "T_worst_max_abs": 0.0, "L_worst_max_abs": 0.0}}
+
+## 2026-12-18
+
+- 15:21:26 【C 基线构建完成】05f8d8c（含 96f6e4a）。WSL 2 Ubuntu 26.04.1 安装 Rust/Cargo 1.93.1、AArch64 GCC 15.2.0、静态 libc、QEMU 10.2.1、NumPy 2.3.5。git archive 提取 LF 版源码。最初精简目录漏带回归脚本依赖的 Caltech 清单，补齐后重跑。
+- 15:31:40 【V2 同机复现】cargo build --release --locked，cargo test --bin compiler 25/25；semantics/run.py 24/24，stage_b/verify.py 260/260，make test-regression 360/360。stage_b/bench.py --warmup 3 --repeat 10 --target-ms 15，676 条样本，95.6 s。
+- 15:35:57 【V3 干净构建】修正新增单测临时借用后，从空 target 执行 bash sysycompiler/testbench/stage_c/reproduce.sh。版本 47a244f，27 项 Rust 测试、4 路 smoke、A 24 次、B 260 次和 V 70 次全部通过。
+- 15:43:22 【S/T test.test_asm】{"suite": "functional", "O1": false, "elapsed_ns": 94931427717, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 15:43:51 【S/T test.test_asm】{"suite": "hidden_functional", "O1": false, "elapsed_ns": 28410255336, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 15:45:19 【S/T test.test_asm】{"suite": "functional", "O1": true, "elapsed_ns": 88780003986, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 15:45:43 【S/T test.test_asm】{"suite": "hidden_functional", "O1": true, "elapsed_ns": 23604046488, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 15:45:43 【Stage C bench start】{"out": "target/stage_c/20261218-153557/bench", "warmup": 3, "repeat": 10, "cases": 10}
+- 15:47:42 【Stage C bench complete】{"out": "target/stage_c/20261218-153557/bench", "cases": 10, "raw_samples": 806, "elapsed_s": 119.12}
+- 15:49:52 【C 验收】bash sysycompiler/testbench/stage_c/demo.sh 通过。360/360 回归，62 组预校验输出与 806 条样本在交付包 evidence/check_results.py 独立复核。见 doc/C阶段交付-V3.0.md、sysycompiler/testbench/stage_c/v3_results/。
