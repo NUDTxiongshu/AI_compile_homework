@@ -1,0 +1,14 @@
+PASS boundary-33x37x35 7
+PASS fc-b1-128x64 9
+PASS fc-b16-128x64 9
+PASS fc-b64-128x64 9
+PASS gauss5x5-0001 7
+PASS gram-0001 7
+PASS mlp-b1-128-64-10 9
+PASS mlp-b16-128-64-10 9
+PASS mlp-b64-128-64-10 9
+PASS sobel-0001 7
+PASS square-128 7
+PASS square-256 7
+PASS square-32 7
+PASS: 103 outputs, 309 warmups, 1030 formal samples

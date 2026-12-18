@@ -1,0 +1,17 @@
+LoopProgram schedule=Tiled1x4(TileConfig { ti: 32, tj: 32, tk: 64 }) output=tensor_2 temp_bytes=0 total_buffer_bytes=196608
+buffers:
+  tensor_0 Input shape=[128, 128] elements=16384 bytes=65536
+  tensor_1 Input shape=[128, 128] elements=16384 bytes=65536
+  tensor_2 Output shape=[128, 128] elements=16384 bytes=65536
+kernels:
+  [0] read_input tensor_0
+  [1] read_input tensor_1
+  [2] matmul tensor_2 = tensor_0 @ tensor_1 shape=[128, 128, 128] epilogue=none (post-reduction K==128)
+      for i0 in [0..128) step=32 [Spatial] // row tile (tail=0)
+      for j0 in [0..128) step=32 [Spatial] // col tile (tail=0)
+      for k0 in [0..128) step=64 [Reduction] // reduction tile (tail=0; epilogue only at k_end==128)
+      for i in [i0..min(i0+32, 128)) step=1 [Spatial] // row within tile
+      for j_vec in [j0..min(j_end, 128)) step=32 [Spatial] // NEON: 8 independent 4xFP32 groups
+      for k in [k0..min(k0+64, 128)) step=1 [Reduction] // inner reduction (X[i,k] broadcast x W[k,j..j+4] contiguous)
+      vec_hint: eligible=true axis=j lanes=4 stride=1 main=[0..128) tail=0 disjoint_out=true lhs=Broadcast rhs=Contiguous out=Contiguous fma_contract=true groups=8
+  [3] write_output tensor_2

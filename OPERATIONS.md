@@ -362,3 +362,13 @@
 - 15:45:43 【Stage C bench start】{"out": "target/stage_c/20261218-153557/bench", "warmup": 3, "repeat": 10, "cases": 10}
 - 15:47:42 【Stage C bench complete】{"out": "target/stage_c/20261218-153557/bench", "cases": 10, "raw_samples": 806, "elapsed_s": 119.12}
 - 15:49:52 【C 验收】bash sysycompiler/testbench/stage_c/demo.sh 通过。360/360 回归，62 组预校验输出与 806 条样本在交付包 evidence/check_results.py 独立复核。见 doc/C阶段交付-V3.0.md、sysycompiler/testbench/stage_c/v3_results/。
+
+### C 阶段性能优化 V3.1（6f9855d）
+
+- 20:13:13 【S/T test.test_asm】{"suite": "functional", "O1": false, "elapsed_ns": 132834266186, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 20:13:41 【S/T test.test_asm】{"suite": "hidden_functional", "O1": false, "elapsed_ns": 28979945225, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 20:15:10 【S/T test.test_asm】{"suite": "functional", "O1": true, "elapsed_ns": 88578766996, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 20:15:34 【S/T test.test_asm】{"suite": "hidden_functional", "O1": true, "elapsed_ns": 23780147630, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 20:15:35 【Stage C bench start】{"out": "target/v31/bench", "warmup": 3, "repeat": 10, "cases": 13}
+- 20:19:49 【Stage C bench complete】{"out": "target/v31/bench", "cases": 13, "raw_samples": 1339, "elapsed_s": 253.68}
+- 20:21:14 【C V3.1 验收】WSL 下与 47a244f 交错对测。172 次 V/VF 校验、360 次 SysY 回归、103 组输出与 1339 条计时复核通过。原 10 个形状 V 和 VF 相对 V3.0 的几何平均加速比分别为 1.093× 和 1.206×。复现命令 bash sysycompiler/testbench/stage_c/reproduce.sh。详见 doc/C阶段交付-V3.1.md 和 sysycompiler/testbench/stage_c/v31_results/。
