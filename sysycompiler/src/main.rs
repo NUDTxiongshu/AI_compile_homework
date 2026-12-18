@@ -59,8 +59,8 @@ fn parse_arguments() -> HashMap<String, String> {
             println!("[Compiler of Syntax干饭人]    compiler [options] source_file");
             println!("[Compiler of Syntax干饭人] Options:");
             println!("    -tensor : Lower a tensor program to scalar IR and ARM (default: T baseline)");
-            println!("    -tensor-opt <t|t0|f|l|fl|v> : Select tensor pipeline (v = FL + AArch64 NEON)");
-            println!("    -tensor-tile <Ti,Tj,Tk> : Override tile sizes for l/fl/v (default: 32,32,64; Tj % 4 == 0)");
+            println!("    -tensor-opt <t|t0|f|l|fl|v|vf> : Select tensor pipeline (v = NEON, vf = NEON with FP contraction)");
+            println!("    -tensor-tile <Ti,Tj,Tk> : Override tile sizes for l/fl/v/vf (default: 32,32,64; Tj % 4 == 0)");
             println!("    -tensor-ir <file> : Parse a tensor program and emit its (post-pass) graph");
             println!("    -tensor-analysis <file> : Emit tensor dependencies and static costs");
             println!("    -tensor-fuse-report <file> : Emit read-only fusion diagnostic report");
@@ -312,14 +312,15 @@ fn main() -> Result<()> {
             "t0" | "T0" => (true, false, false),
             "f" | "F" => (true, true, false),
             "l" | "L" => (true, false, true),
-            "fl" | "FL" | "v" | "V" => (true, true, true),
+            "fl" | "FL" | "v" | "V" | "vf" | "VF" => (true, true, true),
             other => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("unknown -tensor-opt mode `{other}` (expected t|t0|f|l|fl|v)"),
+                    format!("unknown -tensor-opt mode `{other}` (expected t|t0|f|l|fl|v|vf)"),
                 ));
             }
         };
+        let neon = matches!(opt_mode, "v" | "V" | "vf" | "VF");
         let tile_cfg = if let Some(spec) = args.get("tensor-tile") {
             frontend::loop_ir::TileConfig::parse(spec)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
@@ -355,8 +356,11 @@ fn main() -> Result<()> {
         };
         let need_loop_prog = use_loop_ir || args.contains_key("loop-ir");
         let loop_prog = if need_loop_prog {
-            let prog = frontend::loop_ir::LoopProgram::from_graph(&graph, schedule)
+            let mut prog = frontend::loop_ir::LoopProgram::from_graph(&graph, schedule)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            if neon {
+                frontend::ir::vector::plan(&mut prog, opt_mode.eq_ignore_ascii_case("vf"));
+            }
             if let Some(path) = args.get("loop-ir") {
                 std::fs::write(path, prog.to_string())?;
             }
@@ -375,7 +379,7 @@ fn main() -> Result<()> {
             return Ok(());
         }
         if use_loop_ir {
-            frontend::loop_lower::lower(loop_prog.as_ref().unwrap(), opt_mode.eq_ignore_ascii_case("v"))
+            frontend::loop_lower::lower(loop_prog.as_ref().unwrap(), neon)
         } else {
             frontend::tensor_lower::lower(&graph)
         }
@@ -419,6 +423,7 @@ fn main() -> Result<()> {
 
         let mut asm = mctx.get_asm();
         backend::neon::emit(&mut asm, &ir.vector_regions);
+        backend::neon::emit_tails(&mut asm, &ir.scalar_tails);
 
         let mut output_file_name = output_file;
         if emit_asm.is_some() {

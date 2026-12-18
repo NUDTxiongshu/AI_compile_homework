@@ -18,7 +18,7 @@ use super::{
         value::{ConstantValue, Value},
     },
     irgen::IrGenContext,
-    loop_ir::{ElemwiseKernel, Epilogue, LoopProgram, LoopStmt, MatMulKernel, ScheduleKind, TileConfig, VEC_LANES},
+    loop_ir::{ElemwiseKernel, Epilogue, LoopProgram, LoopStmt, MatMulKernel, ScheduleKind, TileConfig, VecHint, VEC_LANES},
 };
 use crate::utils::linked_list::LinkedListContainer;
 
@@ -75,17 +75,40 @@ impl Builder {
 
     // Outlined vector regions are effectful calls in the scalar CFG. This
     // keeps scalar liveness, scheduling and AAPCS64 argument moves intact.
-    fn vector_call(&mut self, matmul: bool, ep: Epilogue, mut args: Vec<Value>, buffers: &[BufferRef], j: Value) {
+    fn vector_call(
+        &mut self, hint: &VecHint, matmul: bool, ep: Epilogue,
+        mut args: Vec<Value>, buffers: &[BufferRef], j: Value,
+    ) {
         if let Some(bias) = ep.bias_buf() {
             args.push(self.address(buffers[bias], j));
         }
-        let region = Region::new(self.ctx.vector_regions.len(), matmul, ep);
+        let region = Region::new(
+            self.ctx.vector_regions.len(), matmul, ep, hint.groups, hint.allow_fma_contraction,
+        );
         let name = region.name.clone();
+        self.ctx.vector_regions.push(region);
+        self.kernel_call(name, args);
+    }
+
+    fn kernel_call(&mut self, name: String, args: Vec<Value>) {
         let parameters_typ = args.iter().map(|a| a.kind(&self.ctx)).collect();
         self.ctx.add_funcdecl(FunctionDecl { name: name.clone(), parameters_typ, return_type: self.void });
-        self.ctx.vector_regions.push(region);
         let inst = Instruction::call(&mut self.ctx, self.void, name, args);
         self.emit(inst);
+    }
+
+    fn reduction_args(
+        &mut self, mm: &MatMulKernel, buffers: &[BufferRef], y: Value, x: Value,
+        w: Value, k_start: Value, k_end: Value,
+    ) -> Vec<Value> {
+        vec![
+            self.address(buffers[mm.dst], y),
+            self.address(buffers[mm.lhs], x),
+            self.address(buffers[mm.rhs], w),
+            self.binary(BinaryOp::Sub, self.int, k_end, k_start),
+            self.number(mm.n),
+            k_start,
+        ]
     }
 
     fn enter(&mut self, block: BasicBlock) {
@@ -310,17 +333,15 @@ impl Builder {
 
             // 1) 4-column contiguous main loop (optional 4xFP32 NEON region).
             if mm.vec_hint.main_end > 0 {
-                b.for_range(j_start, j_vec_end, VEC_LANES, |b, j| {
+                let vectorize = b.neon && vector::legal(&mm.vec_hint, mm.n, true, mm.epilogue);
+                let groups = if vectorize { mm.vec_hint.groups } else { 1 };
+                b.for_range(j_start, j_vec_end, VEC_LANES * groups, |b, j| {
                     let y0 = b.binary(BinaryOp::Add, b.int, y_row, j);
-                    if b.neon && vector::legal(&mm.vec_hint, mm.n, true, mm.epilogue) {
+                    if vectorize {
                         let w_start = b.binary(BinaryOp::Add, b.int, k0_n, j);
-                        let count = b.binary(BinaryOp::Sub, b.int, k_end, k_start);
-                        let args = vec![
-                            b.address(dst, y0), b.address(lhs, x_tile_start), b.address(rhs, w_start),
-                            count, n_const, k_start,
-                        ];
+                        let args = b.reduction_args(mm, buffers, y0, x_tile_start, w_start, k_start, k_end);
                         let ep = if multi_k { Epilogue::None } else { mm.epilogue };
-                        b.vector_call(true, ep, args, buffers, j);
+                        b.vector_call(&mm.vec_hint, true, ep, args, buffers, j);
                         return;
                     }
                     let y1 = b.binary(BinaryOp::Add, b.int, y0, one);
@@ -435,8 +456,23 @@ impl Builder {
                 });
             }
 
-            // 2) Scalar tail loop for remaining N % 4 columns (uses x_idx directly as counter).
-            if mm.vec_hint.tail_len > 0 {
+            // A tile ends on a four-column boundary or at N. Thus the
+            // last partial tile has exactly N % 4 scalar outputs.
+            let cols = mm.vec_hint.tail_len;
+            if cols > 0 && b.neon && mm.vec_hint.disjoint_output {
+                b.for_range(j_vec_end, j_end, cols, |b, j| {
+                    let y = b.binary(BinaryOp::Add, b.int, y_row, j);
+                    let w = b.binary(BinaryOp::Add, b.int, k0_n, j);
+                    let mut args = b.reduction_args(mm, buffers, y, x_tile_start, w, k_start, k_end);
+                    let epilogue = if multi_k { Epilogue::None } else { mm.epilogue };
+                    if let Some(bias) = epilogue.bias_buf() {
+                        args.push(b.address(buffers[bias], j));
+                    }
+                    let name = format!(".Lsysy_tail_{}", b.ctx.scalar_tails.len());
+                    b.ctx.scalar_tails.push(vector::ScalarTail { name: name.clone(), cols, epilogue });
+                    b.kernel_call(name, args);
+                });
+            } else if cols > 0 {
                 b.for_range(j_vec_end, j_end, 1, |b, j| {
                     let y_idx = b.binary(BinaryOp::Add, b.int, y_row, j);
                     if let Some(first_cond) = is_first_k {
@@ -523,11 +559,13 @@ impl Builder {
         self.for_range(i_start, i_end, 1, |b, i| {
             let y_row = b.binary(BinaryOp::Mul, b.int, i, n_const);
             if mm.vec_hint.main_end > 0 {
-                b.for_range(j_start, j_vec_end, VEC_LANES, |b, j| {
+                let vectorize = b.neon && vector::legal(&mm.vec_hint, mm.n, true, mm.epilogue);
+                let groups = if vectorize { mm.vec_hint.groups } else { 1 };
+                b.for_range(j_start, j_vec_end, VEC_LANES * groups, |b, j| {
                     let y0 = b.binary(BinaryOp::Add, b.int, y_row, j);
-                    if b.neon && vector::legal(&mm.vec_hint, mm.n, true, mm.epilogue) {
+                    if vectorize {
                         let ptr = b.address(dst, y0);
-                        b.vector_call(false, mm.epilogue, vec![ptr, ptr], buffers, j);
+                        b.vector_call(&mm.vec_hint, false, mm.epilogue, vec![ptr, ptr], buffers, j);
                         return;
                     }
                     let y1 = b.binary(BinaryOp::Add, b.int, y0, one);
@@ -663,11 +701,13 @@ impl Builder {
                 self.for_range(zero_i, rows_val, 1, |b, i| {
                     let row_base = b.binary(BinaryOp::Mul, b.int, i, cols_val);
                     if ew.vec_hint.main_end > 0 {
-                        b.for_range(zero_i, n_vec, VEC_LANES, |b, j| {
+                        let vectorize = b.neon && vector::legal(&ew.vec_hint, ew.cols, false, ew.epilogue);
+                        let groups = if vectorize { ew.vec_hint.groups } else { 1 };
+                        b.for_range(zero_i, n_vec, VEC_LANES * groups, |b, j| {
                             let idx0 = b.binary(BinaryOp::Add, b.int, row_base, j);
-                            if b.neon && vector::legal(&ew.vec_hint, ew.cols, false, ew.epilogue) {
+                            if vectorize {
                                 let args = vec![b.address(dst, idx0), b.address(src, idx0)];
-                                b.vector_call(false, ew.epilogue, args, buffers, j);
+                                b.vector_call(&ew.vec_hint, false, ew.epilogue, args, buffers, j);
                                 return;
                             }
                             let idx1 = b.binary(BinaryOp::Add, b.int, idx0, one);

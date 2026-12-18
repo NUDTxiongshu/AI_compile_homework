@@ -142,6 +142,8 @@ pub struct VecHint {
     pub rhs_pattern: Option<LanePattern>,
     pub bias_pattern: Option<LanePattern>,
     pub out_pattern: LanePattern,
+    /// Independent four-lane accumulators sharing a single X broadcast.
+    pub groups: usize,
     pub allow_fma_contraction: bool,
     pub fallback_reason: Option<String>,
 }
@@ -375,6 +377,7 @@ fn build_matmul_vec_hint(
         rhs_pattern: Some(LanePattern::Contiguous),
         bias_pattern: epilogue.bias_buf().map(|_| LanePattern::Contiguous),
         out_pattern: LanePattern::Contiguous,
+        groups: 1,
         allow_fma_contraction: false,
         fallback_reason,
     }
@@ -416,6 +419,7 @@ fn build_elemwise_vec_hint(
         rhs_pattern: None,
         bias_pattern: epilogue.bias_buf().map(|_| LanePattern::Contiguous),
         out_pattern: LanePattern::Contiguous,
+        groups: 1,
         allow_fma_contraction: false,
         fallback_reason,
     }
@@ -610,6 +614,9 @@ fn fmt_vec_hint(h: &VecHint) -> String {
         s.push_str(&format!(" bias={b:?}"));
     }
     s.push_str(&format!(" out={:?} fma_contract={}", h.out_pattern, h.allow_fma_contraction));
+    if h.groups > 1 {
+        s.push_str(&format!(" groups={}", h.groups));
+    }
     if let Some(ref reason) = h.fallback_reason {
         s.push_str(&format!(" fallback=\"{reason}\""));
     }

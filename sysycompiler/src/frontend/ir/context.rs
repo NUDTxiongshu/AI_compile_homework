@@ -8,6 +8,7 @@ use crate::utils::storage::{Arena, GenericArena, GenericPtr, UniqueArena};
 use rustc_hash::FxHashSet as HashSet;
 
 pub struct Context {
+    pub scalar_tails: Vec<super::vector::ScalarTail>,
     pub vector_regions: Vec<super::vector::Region>,
     pub target: u32, //bytes
     pub types: UniqueArena<TypeData>,
@@ -47,6 +48,7 @@ impl Context {
     /// 创建一个新的Context
     pub fn new(target: u32) -> Self {
         Self {
+            scalar_tails: Vec::new(),
             vector_regions: Vec::new(),
             target,
             types: UniqueArena::default(),

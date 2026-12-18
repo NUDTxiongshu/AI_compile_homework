@@ -70,7 +70,8 @@ def asm_stats(asm_text: str) -> dict:
     return dict(asm_insts=insts, asm_stack_refs=stack_refs, asm_fmul=fmul, asm_fadd=fadd, asm_adrp=adrp)
 
 
-def build_variant(work: Path, src_s: str, src_t: str, variant: str, inputs: dict, out_size: int) -> dict:
+def build_variant(work: Path, src_s: str, src_t: str, variant: str, inputs: dict, out_size: int,
+                  compiler: Path = COMPILER) -> dict:
     src = work / f"{variant}.sy"
     asm = work / f"{variant}.s"
     asm_k = work / f"{variant}_k.s"
@@ -88,9 +89,9 @@ def build_variant(work: Path, src_s: str, src_t: str, variant: str, inputs: dict
         flags.extend(["-tensor", "-tensor-analysis", str(ana)])
     else:
         lir = work / f"{variant}_loop_ir.txt"
-        flags.extend(["-tensor-opt", variant.lower(), "-loop-ir", str(lir)])
+        flags.extend(["-tensor-opt", "v" if variant == "V30" else variant.lower(), "-loop-ir", str(lir)])
 
-    sp.run([COMPILER, *flags, "-S", "-o", asm, src], check=True, stdout=sp.DEVNULL, timeout=60)
+    sp.run([compiler, *flags, "-S", "-o", asm, src], check=True, stdout=sp.DEVNULL, timeout=60)
     asm_text = asm.read_text()
     stats = asm_stats(asm_text)
 
@@ -223,6 +224,19 @@ def build_benchmark_cases():
     return cases
 
 
+def caltech_cases():
+    """One fixed real image, three matrix shapes from the Stage A manifest."""
+    sys.path.insert(0, str(ROOT / "testbench/st"))
+    import inputs
+
+    for c in inputs.cases():
+        if not c["case_id"].endswith("-0001"):
+            continue
+        x, w = inputs.load_case(c)
+        yield dict(case_id=c["case_id"], category="caltech", shape_desc=f"{x.shape[0]}x{x.shape[1]}x{w.shape[1]}",
+                   inputs=dict(X=x, W=w), steps=[("Y", "X @ W")], ref=x @ w, variants=PURE_VARIANTS)
+
+
 def quartiles(values: list[float]) -> tuple[float, float, float, float]:
     arr = np.array(values, dtype=np.float64)
     q1, med, q3 = np.percentile(arr, [25, 50, 75])
@@ -232,12 +246,16 @@ def quartiles(values: list[float]) -> tuple[float, float, float, float]:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neon", action="store_true", help="Stage C: include V and save checked outputs")
+    parser.add_argument("--previous-compiler", type=Path, help="V3.0 compiler for same-run V30 comparison")
+    parser.add_argument("--caltech", action="store_true", help="also measure Gram, Sobel and Gaussian on image 0001")
     parser.add_argument("--out", type=Path, default=ROOT / "target/stage_b/bench_v2")
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--repeat", type=int, default=10)
     parser.add_argument("--target-ms", type=float, default=10.0)
     args = parser.parse_args()
 
+    if args.previous_compiler and not args.neon:
+        parser.error("--previous-compiler requires --neon")
     stage = "C" if args.neon else "B"
     if args.neon and (args.warmup < 3 or args.repeat < 10 or args.target_ms <= 0):
         parser.error("Stage C requires >=3 warmups, >=10 samples and a positive target")
@@ -251,6 +269,8 @@ def main():
     bin_root.mkdir(parents=True, exist_ok=True)
 
     cases = build_benchmark_cases()
+    if args.caltech:
+        cases.extend(caltech_cases())
     raw_rows = []
     summary_rows = []
     t_all = time.monotonic_ns()
@@ -265,12 +285,15 @@ def main():
         payload = b"".join(a.astype("<f4").tobytes() for a in c["inputs"].values())
 
         if args.neon:
-            c["variants"] += ("V",)
+            if args.previous_compiler:
+                c["variants"] += ("V30",)
+            c["variants"] += ("V", "VF")
             np.save(cdir / "reference.npy", c["ref"], allow_pickle=False)
             np.savez(cdir / "inputs.npz", **c["inputs"])
         built = {}
         for v in c["variants"]:
-            built[v] = build_variant(cdir, src_s, src_t, v, c["inputs"], c["ref"].size)
+            compiler = args.previous_compiler.resolve() if v == "V30" else COMPILER
+            built[v] = build_variant(cdir, src_s, src_t, v, c["inputs"], c["ref"].size, compiler)
         # Copy T's temp/buffer bytes to S for completeness (same logical arrays)
         built["S"]["temp_bytes"] = built["T"]["temp_bytes"]
         built["S"]["total_buffer_bytes"] = built["T"]["total_buffer_bytes"]
@@ -285,10 +308,16 @@ def main():
                     raise AssertionError(f"{cid} {v} failed before timing: {probe}")
                 probes[v] = probe["kernel_ns"]
                 assembly = (cdir / f"{v}.s").read_text()
-                binary["vector_ops"] = len(re.findall(r"(?m)^\s+f(?:mul|add|max) v\d+\.4s", assembly))
+                binary["vector_ops"] = len(re.findall(r"(?m)^\s+f(?:mul|add|max|mla) v\d+\.4s", assembly))
                 binary["vector_slots"] = len(re.findall(r"(?m)^\s+str q\d+, \[sp", assembly))
-                if v == "V" and (not binary["vector_ops"] or "fmla " in assembly):
-                    raise AssertionError(f"{cid} unexpected NEON code")
+                if v in ("V30", "V", "VF"):
+                    wide = c["ref"].shape[1] >= 4
+                    if bool(binary["vector_ops"]) != wide or ("fmla " in assembly) != (wide and v == "VF"):
+                        raise AssertionError(f"{cid} {v} unexpected NEON code")
+            strict = np.load(cdir / "V.npy")
+            if args.previous_compiler and not np.array_equal(strict, np.load(cdir / "V30.npy")):
+                raise AssertionError(f"{cid} strict output changed")
+            fma_delta = float(np.max(np.abs(np.load(cdir / "VF.npy") - strict)))
             fastest = min(probes, key=probes.get)
         inner_reps = choose_inner_reps(built[fastest]["exe"], payload, c["ref"], target_ms=args.target_ms)
         print(f"[BENCH] {cid} ({c['shape_desc']}) variants={c['variants']} inner_reps={inner_reps}", flush=True)
@@ -363,6 +392,9 @@ def main():
             )
             if args.neon:
                 row.update(asm_vector_arithmetic=b["vector_ops"], asm_q_stack_stores=b["vector_slots"],
+                           delta_vs_V=fma_delta if v == "VF" else "",
+                           speedup_vs_V30=round(medians["V30"] / med, 4) if "V30" in medians else "",
+                           speedup_vs_V=round(medians["V"] / med, 4),
                            speedup_vs_FL=round(medians["FL"] / med, 4) if "FL" in medians else "")
             summary_rows.append(row)
             print(
