@@ -2,6 +2,8 @@ pub mod ir;
 pub mod ir2string;
 pub mod irgen;
 pub mod lalrpop;
+pub mod loop_ir;
+pub mod loop_lower;
 pub mod symboltable;
 pub mod tensor;
 pub mod tensor_lower;

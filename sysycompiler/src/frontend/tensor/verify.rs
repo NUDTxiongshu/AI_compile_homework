@@ -22,9 +22,19 @@ impl Graph {
                 ([m, k], [l, n]) if k == l => vec![*m, *n],
                 (a, b) => return Err(format!("MatMul expected [M,K] @ [K,N], got {a:?} and {b:?}")),
             },
-            (Op::BiasAdd, &[a, b]) => match (get(a)?, get(b)?) {
+            (Op::BiasAdd, &[a, b]) | (Op::FusedBiasRelu, &[a, b]) => match (get(a)?, get(b)?) {
                 ([m, n], [len]) if n == len => vec![*m, *n],
-                (a, b) => return Err(format!("BiasAdd expected [M,N] + [N], got {a:?} and {b:?}")),
+                (a, b) => return Err(format!("{op:?} expected [M,N] + [N], got {a:?} and {b:?}")),
+            },
+            (Op::FusedMatMul { has_bias: false, has_relu: true }, &[a, b]) => match (get(a)?, get(b)?) {
+                ([m, k], [l, n]) if k == l => vec![*m, *n],
+                (a, b) => return Err(format!("{op:?} expected [M,K] @ [K,N], got {a:?} and {b:?}")),
+            },
+            (Op::FusedMatMul { has_bias: true, .. }, &[a, b, bias]) => match (get(a)?, get(b)?, get(bias)?) {
+                ([m, k], [l, n], [len]) if k == l && n == len => vec![*m, *n],
+                (a, b, bias) => return Err(format!(
+                    "{op:?} expected [M,K] @ [K,N] + [N], got {a:?}, {b:?} and {bias:?}"
+                )),
             },
             _ => return Err(format!("{op:?}: invalid operands {args:?}")),
         };

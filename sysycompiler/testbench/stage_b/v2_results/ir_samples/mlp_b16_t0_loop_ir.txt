@@ -1,0 +1,41 @@
+LoopProgram schedule=Default output=tensor_9 temp_bytes=12928 total_buffer_bytes=57384
+buffers:
+  tensor_0 Input shape=[16, 128] elements=2048 bytes=8192
+  tensor_1 Input shape=[128, 64] elements=8192 bytes=32768
+  tensor_2 Input shape=[64] elements=64 bytes=256
+  tensor_3 Input shape=[64, 10] elements=640 bytes=2560
+  tensor_4 Input shape=[10] elements=10 bytes=40
+  tensor_5 Temp shape=[16, 64] elements=1024 bytes=4096
+  tensor_6 Temp shape=[16, 64] elements=1024 bytes=4096
+  tensor_7 Temp shape=[16, 64] elements=1024 bytes=4096
+  tensor_8 Temp shape=[16, 10] elements=160 bytes=640
+  tensor_9 Output shape=[16, 10] elements=160 bytes=640
+kernels:
+  [0] read_input tensor_0
+  [1] read_input tensor_1
+  [2] read_input tensor_2
+  [3] read_input tensor_3
+  [4] read_input tensor_4
+  [5] matmul tensor_5 = tensor_0 @ tensor_1 shape=[16, 128, 64] epilogue=none (post-reduction K==128)
+      for i in [0..16) step=1 [Spatial] // output row
+      for j in [0..64) step=1 [Spatial] // output col (stride=1 in Y, stride=N in W)
+      for k in [0..128) step=1 [Reduction] // inner reduction
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..64) tail=0 disjoint_out=true lhs=Broadcast rhs=Contiguous out=Contiguous fma_contract=false fallback="default i-j-k schedule (enable -tensor-opt=l|fl for contiguous-j 1x4 loop)"
+  [6] elemwise tensor_6 = bias(tensor_2)( tensor_5 ) shape=[16, 64]
+      for i in [0..16) step=1 [Spatial] // row
+      for j in [0..64) step=1 [Spatial] // contiguous col
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..64) tail=0 disjoint_out=true lhs=Contiguous bias=Contiguous out=Contiguous fma_contract=false fallback="default scalar schedule"
+  [7] elemwise tensor_7 = relu( tensor_6 ) shape=[16, 64]
+      for i in [0..16) step=1 [Spatial] // row
+      for j in [0..64) step=1 [Spatial] // contiguous col
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..64) tail=0 disjoint_out=true lhs=Contiguous out=Contiguous fma_contract=false fallback="default scalar schedule"
+  [8] matmul tensor_8 = tensor_7 @ tensor_3 shape=[16, 64, 10] epilogue=none (post-reduction K==64)
+      for i in [0..16) step=1 [Spatial] // output row
+      for j in [0..10) step=1 [Spatial] // output col (stride=1 in Y, stride=N in W)
+      for k in [0..64) step=1 [Reduction] // inner reduction
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..8) tail=2 disjoint_out=true lhs=Broadcast rhs=Contiguous out=Contiguous fma_contract=false fallback="default i-j-k schedule (enable -tensor-opt=l|fl for contiguous-j 1x4 loop)"
+  [9] elemwise tensor_9 = bias(tensor_4)( tensor_8 ) shape=[16, 10]
+      for i in [0..16) step=1 [Spatial] // row
+      for j in [0..10) step=1 [Spatial] // contiguous col
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..8) tail=2 disjoint_out=true lhs=Contiguous bias=Contiguous out=Contiguous fma_contract=false fallback="default scalar schedule"
+  [10] write_output tensor_9

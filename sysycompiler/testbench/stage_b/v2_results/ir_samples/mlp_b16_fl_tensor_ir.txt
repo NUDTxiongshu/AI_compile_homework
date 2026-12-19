@@ -1,0 +1,8 @@
+%0 = Input F32 [16, 128] row-major operands=[] users=[5]
+%1 = Input F32 [128, 64] row-major operands=[] users=[5]
+%2 = Input F32 [64] row-major operands=[] users=[5]
+%3 = Input F32 [64, 10] row-major operands=[] users=[6]
+%4 = Input F32 [10] row-major operands=[] users=[6]
+%5 = FusedMatMul { has_bias: true, has_relu: true } F32 [16, 64] row-major operands=[0, 1, 2] users=[6]
+%6 = FusedMatMul { has_bias: true, has_relu: false } F32 [16, 10] row-major operands=[5, 3, 4] users=[]
+output %6

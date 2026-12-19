@@ -59,6 +59,27 @@ impl Graph {
         })
     }
 
+    /// Replace node `id` in-place with a new op and operands while preserving its
+    /// topological slot and shape. Rejects input nodes, shape changes, and non-topological edges.
+    pub fn replace_op(&mut self, id: ValueId, op: Op, operands: Vec<ValueId>) -> Result<(), String> {
+        self.edit(|g| {
+            let cur = g.values.get(id).ok_or_else(|| format!("invalid value %{id}"))?;
+            if cur.op == Op::Input || op == Op::Input {
+                return Err(format!("cannot replace input node %{id} or replace with Input"));
+            }
+            let expected_shape = cur.shape.clone();
+            let new_shape = g.infer_shape(op, &operands)?;
+            if new_shape != expected_shape {
+                return Err(format!(
+                    "incompatible in-place replacement at %{id}: expected {expected_shape:?}, got {new_shape:?}"
+                ));
+            }
+            g.values[id].op = op;
+            g.values[id].operands = operands;
+            Ok(())
+        })
+    }
+
     /// Only unused computations can be erased. IDs above `id` decrease by one.
     pub fn erase_unused(&mut self, id: ValueId) -> Result<(), String> {
         self.edit(|g| {

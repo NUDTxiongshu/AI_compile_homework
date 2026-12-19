@@ -1,0 +1,7 @@
+tensor X[3][3];
+tensor W[3][3];
+tensor b[3];
+tensor P[3][3] = X @ W;
+tensor R[3][3] = relu(P);
+tensor Q[3][3] = P + b;
+tensor Y[3][3] = R @ Q;

@@ -1,0 +1,29 @@
+LoopProgram schedule=Tiled1x4(TileConfig { ti: 32, tj: 32, tk: 64 }) output=tensor_6 temp_bytes=4096 total_buffer_bytes=48552
+buffers:
+  tensor_0 Input shape=[16, 128] elements=2048 bytes=8192
+  tensor_1 Input shape=[128, 64] elements=8192 bytes=32768
+  tensor_2 Input shape=[64] elements=64 bytes=256
+  tensor_3 Input shape=[64, 10] elements=640 bytes=2560
+  tensor_4 Input shape=[10] elements=10 bytes=40
+  tensor_5 Temp shape=[16, 64] elements=1024 bytes=4096
+  tensor_6 Output shape=[16, 10] elements=160 bytes=640
+kernels:
+  [0] read_input tensor_0
+  [1] read_input tensor_1
+  [2] read_input tensor_2
+  [3] read_input tensor_3
+  [4] read_input tensor_4
+  [5] matmul tensor_5 = tensor_0 @ tensor_1 shape=[16, 128, 64] epilogue=bias(tensor_2)+relu (post-reduction K==128)
+      for j0 in [0..64) step=32 [Spatial] // col tile (tail=0)
+      for k0 in [0..128) step=64 [Reduction] // reduction tile (tail=0; epilogue only at k_end==128)
+      for i in [0..16) step=1 [Spatial] // row within tile
+      for j_vec in [j0..min(j_end, 64)) step=4 [Spatial] // 1x4 contiguous-j main loop (Stage C 4xFP32 NEON candidate)
+      for k in [k0..min(k0+64, 128)) step=1 [Reduction] // inner reduction (X[i,k] broadcast x W[k,j..j+4] contiguous)
+      vec_hint: eligible=true axis=j lanes=4 stride=1 main=[0..64) tail=0 disjoint_out=true lhs=Broadcast rhs=Contiguous bias=Contiguous out=Contiguous fma_contract=false
+  [6] matmul tensor_6 = tensor_5 @ tensor_3 shape=[16, 64, 10] epilogue=bias(tensor_4) (post-reduction K==64)
+      for i in [0..16) step=1 [Spatial] // row within tile
+      for j_vec in [0..8) step=4 [Spatial] // 1x4 contiguous-j main loop (Stage C 4xFP32 NEON candidate)
+      for k in [0..64) step=1 [Reduction] // inner reduction (X[i,k] broadcast x W[k,j..j+4] contiguous)
+      for j_tail in [8..10) step=1 [Spatial] // scalar tail (2 cols)
+      vec_hint: eligible=true axis=j lanes=4 stride=1 main=[0..8) tail=2 disjoint_out=true lhs=Broadcast rhs=Contiguous bias=Contiguous out=Contiguous fma_contract=false
+  [7] write_output tensor_6

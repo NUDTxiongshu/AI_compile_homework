@@ -182,6 +182,9 @@ pub fn lower(graph: &Graph) -> Context {
                     b.jump(done);
                     b.enter(done);
                 }
+                Op::FusedMatMul { .. } | Op::FusedBiasRelu => {
+                    panic!("T baseline (tensor_lower) expects an unfused tensor graph; use Loop IR (-tensor-opt=f|fl) for fused ops");
+                }
                 Op::Input => unreachable!(),
             }
         }));

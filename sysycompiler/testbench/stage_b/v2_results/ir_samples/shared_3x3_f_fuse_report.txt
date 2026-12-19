@@ -1,0 +1,11 @@
+tensor fusion diagnostic report
+nodes:
+  %0 (Input): Rejected(InputNode)
+  %1 (Input): Rejected(InputNode)
+  %2 (Input): Rejected(InputNode)
+  %3 (MatMul): Rejected(MultipleUsers { users: [4, 5], reachable_uses: 2 })
+  %4 (Relu): Rejected(UnsupportedConsumer { consumer: 6, consumer_op: MatMul, slot: 0 })
+  %5 (BiasAdd): Rejected(UnsupportedConsumer { consumer: 6, consumer_op: MatMul, slot: 1 })
+  %6 (MatMul): Rejected(OutputProtected)
+maximal_chains (0):
+total_saved_temp_bytes: 0

@@ -1,0 +1,7 @@
+static FP32 estimates (logical bytes, not hardware traffic)
+%0 ValueInfo { topo: 0, reachable: true, uses: 1, reachable_uses: 1, last_use: 3, reachable_last_use: Some(3), spatial: [3, 5], reduction: None, strides: [5, 1], accesses: [], bytes: 60, macs: 0, fusion: Input }
+%1 ValueInfo { topo: 1, reachable: true, uses: 1, reachable_uses: 1, last_use: 3, reachable_last_use: Some(3), spatial: [5, 7], reduction: None, strides: [7, 1], accesses: [], bytes: 140, macs: 0, fusion: Input }
+%2 ValueInfo { topo: 2, reachable: true, uses: 1, reachable_uses: 1, last_use: 3, reachable_last_use: Some(3), spatial: [7], reduction: None, strides: [1], accesses: [], bytes: 28, macs: 0, fusion: Input }
+%3 ValueInfo { topo: 3, reachable: true, uses: 0, reachable_uses: 0, last_use: 4, reachable_last_use: Some(4), spatial: [3, 7], reduction: Some(5), strides: [7, 1], accesses: [Access { operand: 0, steps: [5, 0, 1], inner_contiguous: true, broadcast_row: false }, Access { operand: 1, steps: [0, 1, 7], inner_contiguous: false, broadcast_row: false }, Access { operand: 2, steps: [0, 1], inner_contiguous: true, broadcast_row: true }], bytes: 84, macs: 105, fusion: Output }
+all Cost { matmuls: 1, bias_adds: 1, relus: 1, macs: 105, read_bytes: 924, write_bytes: 84, buffer_bytes: 312, temp_bytes: 0, peak_temp_bytes: 0, peak_live_bytes: 312 }
+reachable Cost { matmuls: 1, bias_adds: 1, relus: 1, macs: 105, read_bytes: 924, write_bytes: 84, buffer_bytes: 312, temp_bytes: 0, peak_temp_bytes: 0, peak_live_bytes: 312 }

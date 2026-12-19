@@ -26,6 +26,13 @@ pub trait Display {
 impl Context {
     pub fn get_ir_string(&self) -> String {
         let mut ir = String::new();
+        for tail in &self.scalar_tails {
+            ir += &format!("; scalar tail {tail:?}\n");
+        }
+        for region in &self.vector_regions {
+            ir += &format!("; <4 x float> {} groups={} step={:?} finish={:?}\n",
+                region.name, region.groups, region.step, region.finish);
+        }
         for decl in self.syslibdecls.iter() {
             ir += &format!(
                 "declare {} @{}(",

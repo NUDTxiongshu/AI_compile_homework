@@ -1,0 +1,32 @@
+LoopProgram schedule=Default output=tensor_6 temp_bytes=108 total_buffer_bytes=228
+buffers:
+  tensor_0 Input shape=[3, 3] elements=9 bytes=36
+  tensor_1 Input shape=[3, 3] elements=9 bytes=36
+  tensor_2 Input shape=[3] elements=3 bytes=12
+  tensor_3 Temp shape=[3, 3] elements=9 bytes=36
+  tensor_4 Temp shape=[3, 3] elements=9 bytes=36
+  tensor_5 Temp shape=[3, 3] elements=9 bytes=36
+  tensor_6 Output shape=[3, 3] elements=9 bytes=36
+kernels:
+  [0] read_input tensor_0
+  [1] read_input tensor_1
+  [2] read_input tensor_2
+  [3] matmul tensor_3 = tensor_0 @ tensor_1 shape=[3, 3, 3] epilogue=none (post-reduction K==3)
+      for i in [0..3) step=1 [Spatial] // output row
+      for j in [0..3) step=1 [Spatial] // output col (stride=1 in Y, stride=N in W)
+      for k in [0..3) step=1 [Reduction] // inner reduction
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..0) tail=3 disjoint_out=true lhs=Broadcast rhs=Contiguous out=Contiguous fma_contract=false fallback="default i-j-k schedule (enable -tensor-opt=l|fl for contiguous-j 1x4 loop)"
+  [4] elemwise tensor_4 = relu( tensor_3 ) shape=[3, 3]
+      for i in [0..3) step=1 [Spatial] // row
+      for j in [0..3) step=1 [Spatial] // contiguous col
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..0) tail=3 disjoint_out=true lhs=Contiguous out=Contiguous fma_contract=false fallback="default scalar schedule"
+  [5] elemwise tensor_5 = bias(tensor_2)( tensor_3 ) shape=[3, 3]
+      for i in [0..3) step=1 [Spatial] // row
+      for j in [0..3) step=1 [Spatial] // contiguous col
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..0) tail=3 disjoint_out=true lhs=Contiguous bias=Contiguous out=Contiguous fma_contract=false fallback="default scalar schedule"
+  [6] matmul tensor_6 = tensor_4 @ tensor_5 shape=[3, 3, 3] epilogue=none (post-reduction K==3)
+      for i in [0..3) step=1 [Spatial] // output row
+      for j in [0..3) step=1 [Spatial] // output col (stride=1 in Y, stride=N in W)
+      for k in [0..3) step=1 [Reduction] // inner reduction
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..0) tail=3 disjoint_out=true lhs=Broadcast rhs=Contiguous out=Contiguous fma_contract=false fallback="default i-j-k schedule (enable -tensor-opt=l|fl for contiguous-j 1x4 loop)"
+  [7] write_output tensor_6

@@ -1,0 +1,8 @@
+%0 = Input F32 [3, 3] row-major operands=[] users=[3]
+%1 = Input F32 [3, 3] row-major operands=[] users=[3]
+%2 = Input F32 [3] row-major operands=[] users=[5]
+%3 = MatMul F32 [3, 3] row-major operands=[0, 1] users=[4, 5]
+%4 = Relu F32 [3, 3] row-major operands=[3] users=[6]
+%5 = BiasAdd F32 [3, 3] row-major operands=[3, 2] users=[6]
+%6 = MatMul F32 [3, 3] row-major operands=[4, 5] users=[]
+output %6

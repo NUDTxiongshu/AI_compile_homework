@@ -7,3 +7,4 @@ pub mod basicblock;
 pub mod instruction;
 pub mod defuse;
 pub mod my_lib;
+pub mod vector;

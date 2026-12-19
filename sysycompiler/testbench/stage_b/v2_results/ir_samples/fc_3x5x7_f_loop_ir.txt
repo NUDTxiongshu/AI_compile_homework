@@ -1,0 +1,16 @@
+LoopProgram schedule=Default output=tensor_3 temp_bytes=0 total_buffer_bytes=312
+buffers:
+  tensor_0 Input shape=[3, 5] elements=15 bytes=60
+  tensor_1 Input shape=[5, 7] elements=35 bytes=140
+  tensor_2 Input shape=[7] elements=7 bytes=28
+  tensor_3 Output shape=[3, 7] elements=21 bytes=84
+kernels:
+  [0] read_input tensor_0
+  [1] read_input tensor_1
+  [2] read_input tensor_2
+  [3] matmul tensor_3 = tensor_0 @ tensor_1 shape=[3, 5, 7] epilogue=bias(tensor_2)+relu (post-reduction K==5)
+      for i in [0..3) step=1 [Spatial] // output row
+      for j in [0..7) step=1 [Spatial] // output col (stride=1 in Y, stride=N in W)
+      for k in [0..5) step=1 [Reduction] // inner reduction
+      vec_hint: eligible=false axis=j lanes=4 stride=1 main=[0..4) tail=3 disjoint_out=true lhs=Broadcast rhs=Contiguous bias=Contiguous out=Contiguous fma_contract=false fallback="default i-j-k schedule (enable -tensor-opt=l|fl for contiguous-j 1x4 loop)"
+  [4] write_output tensor_3

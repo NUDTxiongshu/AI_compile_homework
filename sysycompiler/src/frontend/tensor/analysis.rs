@@ -102,7 +102,9 @@ impl Graph {
                 Fusion::Input
             } else if let &[user] = v.users.as_slice() {
                 match (v.op, self.values[user].op) {
-                    (Op::MatMul, Op::BiasAdd | Op::Relu) | (Op::BiasAdd, Op::Relu) =>
+                    (Op::MatMul, Op::BiasAdd | Op::Relu)
+                    | (Op::BiasAdd, Op::Relu)
+                    | (Op::FusedMatMul { has_bias: true, has_relu: false }, Op::Relu) =>
                         Fusion::Candidate(user),
                     _ => Fusion::UnsupportedPair,
                 }
@@ -112,12 +114,18 @@ impl Graph {
             let elements = v.shape.iter().product::<usize>() as u128;
             let n = *v.shape.last().unwrap();
             let strides = if v.shape.len() == 1 { vec![1] } else { vec![n, 1] };
-            let reduction = (v.op == Op::MatMul).then(|| self.values[v.operands[0]].shape[1]);
+            let reduction = matches!(v.op, Op::MatMul | Op::FusedMatMul { .. })
+                .then(|| self.values[v.operands[0]].shape[1]);
             let accesses = v.operands.iter().enumerate().map(|(slot, &operand)| {
-                let broadcast_row = v.op == Op::BiasAdd && slot == 1;
+                let broadcast_row = matches!(
+                    (v.op, slot),
+                    (Op::BiasAdd | Op::FusedBiasRelu, 1)
+                    | (Op::FusedMatMul { has_bias: true, .. }, 2)
+                );
                 let steps = match reduction {
                     Some(k) if slot == 0 => vec![k, 0, 1],
-                    Some(_) => vec![0, 1, n],
+                    Some(_) if slot == 1 => vec![0, 1, n],
+                    Some(_) => vec![0, 1],
                     None if broadcast_row => vec![0, 1],
                     None => strides.clone(),
                 };
@@ -150,10 +158,29 @@ impl Graph {
                 Op::MatMul => cost.matmuls += 1,
                 Op::BiasAdd => cost.bias_adds += 1,
                 Op::Relu => cost.relus += 1,
+                Op::FusedMatMul { has_bias, has_relu } => {
+                    cost.matmuls += 1;
+                    if has_bias {
+                        cost.bias_adds += 1;
+                    }
+                    if has_relu {
+                        cost.relus += 1;
+                    }
+                }
+                Op::FusedBiasRelu => {
+                    cost.bias_adds += 1;
+                    cost.relus += 1;
+                }
                 Op::Input => (),
             }
             cost.macs += v.macs;
-            cost.read_bytes += v.bytes * v.accesses.len() as u128 * v.reduction.unwrap_or(1) as u128;
+            let read_units: u128 = match op {
+                Op::FusedMatMul { has_bias, .. } => {
+                    2 * v.reduction.unwrap_or(1) as u128 + u128::from(has_bias)
+                }
+                _ => v.accesses.len() as u128 * v.reduction.unwrap_or(1) as u128,
+            };
+            cost.read_bytes += v.bytes * read_units;
             if op != Op::Input {
                 cost.write_bytes += v.bytes;
             }

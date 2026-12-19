@@ -343,3 +343,45 @@
 - 20:06:29 【交接】核对 4c6ec1b 的全量汇总和逐例 CSV，更新 docs/A阶段交接-V1.1.md 和 sysycompiler/testbench/HANDOFF.md。1504 对通过，含同轮断点 51 对；内核 T/S=1.0326。用 git diff --cached --check 检查后推送开发分支。
 
 - 2026-12-15 20:09:56 +08:00 【A 阶段同步】在仓库根目录用 git diff --name-only 0e91621 a471bee 核对 5 个交接与实验文件，完整版与本地逐字节一致，CSV 为 1504 对。先执行 git push origin HEAD:refs/heads/a/tensor-v1，再将相同提交快进推送到 main；用 git ls-remote origin refs/heads/main refs/heads/a/tensor-v1 检查两行提交号一致。
+- 20:26:41 【矩阵转换与校验】仓库根目录执行 `make -C datasets/caltech101 test`，入口 scripts/matrix.py。输入 manifests/source_images.csv 和 manifests/matrices.csv、matrices/；结果追加本日志。 累计 0.007 秒。
+- 20:26:48 【矩阵转换与校验】离线校验通过：500 个独立矩阵，共 579305488 字节；路径、摘要、形状、类型、数值范围及灰度通道一致。 累计 6.807 秒。
+- 20:30:33 【S/T test.test_asm】{"suite": "functional", "O1": false, "elapsed_ns": 136121840421, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 20:31:09 【S/T test.test_asm】{"suite": "hidden_functional", "O1": false, "elapsed_ns": 36479551935, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 20:33:04 【S/T test.test_asm】{"suite": "functional", "O1": true, "elapsed_ns": 114301752049, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 20:33:39 【S/T test.test_asm】{"suite": "hidden_functional", "O1": true, "elapsed_ns": 35470617334, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 20:55:01 【Stage B bench start】{"out": "target/stage_b/bench_v2", "warmup": 3, "repeat": 10, "cases": 10}
+- 20:56:00 【Stage B bench complete】{"out": "target/stage_b/bench_v2", "cases": 10, "raw_samples": 676, "elapsed_s": 58.71}
+- 21:03:54 【Stage B bench start】{"out": "target/stage_b/bench_v2_final", "warmup": 3, "repeat": 10, "cases": 10}
+- 21:05:01 【Stage B bench complete】{"out": "target/stage_b/bench_v2_final", "cases": 10, "raw_samples": 676, "elapsed_s": 66.84}
+- 21:09:05 【Stage B bench start】{"out": "target/stage_b/bench_v2_final", "warmup": 3, "repeat": 10, "cases": 10}
+- 21:10:12 【Stage B bench complete】{"out": "target/stage_b/bench_v2_final", "cases": 10, "raw_samples": 676, "elapsed_s": 67.98}
+- 21:15:45 【S/T test.test_asm】{"suite": "functional", "O1": false, "elapsed_ns": 117649412223, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 21:16:22 【S/T test.test_asm】{"suite": "hidden_functional", "O1": false, "elapsed_ns": 36973407846, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 21:18:18 【S/T test.test_asm】{"suite": "functional", "O1": true, "elapsed_ns": 116107124964, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 21:18:54 【S/T test.test_asm】{"suite": "hidden_functional", "O1": true, "elapsed_ns": 35487705617, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 21:23:51 【Stage B V2.0 冻结】分支 b/optimize-v2 代码提交 96f6e4a 完成全部验证：Rust 单测 25/25、Stage B 全矩阵端到端 260/260 (worst max_abs=0.0)、原语义集 24/24、原 SysY 回归 360/360、正式 3+10 轮交错计时 10 组 676 样本全部 max_abs=0.0、Caltech-101 抽检 9/9 通过；归档 testbench/stage_b/v2_results/ 并交付 HANDOFF_V2.md 与 REPORT_CH2_TECH_DETAILS.md。
+- 21:41:16 【Stage B full-caltech start】{"out": "target/st/v2-full-caltech-20261215", "cases": 1500, "variants": ["T", "L"], "mode": "O1"}
+- 21:58:06 【Stage B full-caltech complete】{"out": "target/st/v2-full-caltech-20261215", "cases": 1500, "passed": 1500, "failed": 0, "cached": 0, "build_s": 59.0, "run_s": 950.4, "all": {"cases": 1500, "passed": 1500, "total_macs": 67716220920, "T_kernel_s": 449.757, "L_kernel_s": 383.23, "T_wall_s": 474.164, "L_wall_s": 407.557, "total_kernel_speedup_T_over_L": 1.1736, "T_MMAC_per_s": 150.56, "L_MMAC_per_s": 176.7, "case_speedup_median": 0.9701, "case_speedup_q1": 0.9444, "case_speedup_q3": 1.1614, "case_speedup_min": 0.4399, "case_speedup_max": 1.5408, "T_worst_max_abs": 0.0, "L_worst_max_abs": 0.0}}
+
+## 2026-12-18
+
+- 15:21:26 【C 基线构建完成】05f8d8c（含 96f6e4a）。WSL 2 Ubuntu 26.04.1 安装 Rust/Cargo 1.93.1、AArch64 GCC 15.2.0、静态 libc、QEMU 10.2.1、NumPy 2.3.5。git archive 提取 LF 版源码。最初精简目录漏带回归脚本依赖的 Caltech 清单，补齐后重跑。
+- 15:31:40 【V2 同机复现】cargo build --release --locked，cargo test --bin compiler 25/25；semantics/run.py 24/24，stage_b/verify.py 260/260，make test-regression 360/360。stage_b/bench.py --warmup 3 --repeat 10 --target-ms 15，676 条样本，95.6 s。
+- 15:35:57 【V3 干净构建】修正新增单测临时借用后，从空 target 执行 bash sysycompiler/testbench/stage_c/reproduce.sh。版本 47a244f，27 项 Rust 测试、4 路 smoke、A 24 次、B 260 次和 V 70 次全部通过。
+- 15:43:22 【S/T test.test_asm】{"suite": "functional", "O1": false, "elapsed_ns": 94931427717, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 15:43:51 【S/T test.test_asm】{"suite": "hidden_functional", "O1": false, "elapsed_ns": 28410255336, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 15:45:19 【S/T test.test_asm】{"suite": "functional", "O1": true, "elapsed_ns": 88780003986, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 15:45:43 【S/T test.test_asm】{"suite": "hidden_functional", "O1": true, "elapsed_ns": 23604046488, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 15:45:43 【Stage C bench start】{"out": "target/stage_c/20261218-153557/bench", "warmup": 3, "repeat": 10, "cases": 10}
+- 15:47:42 【Stage C bench complete】{"out": "target/stage_c/20261218-153557/bench", "cases": 10, "raw_samples": 806, "elapsed_s": 119.12}
+- 15:49:52 【C 验收】bash sysycompiler/testbench/stage_c/demo.sh 通过。360/360 回归，62 组预校验输出与 806 条样本在交付包 evidence/check_results.py 独立复核。见 doc/C阶段交付-V3.0.md、sysycompiler/testbench/stage_c/v3_results/。
+
+### C 阶段性能优化 V3.1（6f9855d）
+
+- 20:13:13 【S/T test.test_asm】{"suite": "functional", "O1": false, "elapsed_ns": 132834266186, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 20:13:41 【S/T test.test_asm】{"suite": "hidden_functional", "O1": false, "elapsed_ns": 28979945225, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 20:15:10 【S/T test.test_asm】{"suite": "functional", "O1": true, "elapsed_ns": 88578766996, "passed": true, "results": ["···Passed: 140/140", "···Failed: 0"]}
+- 20:15:34 【S/T test.test_asm】{"suite": "hidden_functional", "O1": true, "elapsed_ns": 23780147630, "passed": true, "results": ["···Passed: 40/40", "···Failed: 0"]}
+- 20:15:35 【Stage C bench start】{"out": "target/v31/bench", "warmup": 3, "repeat": 10, "cases": 13}
+- 20:19:49 【Stage C bench complete】{"out": "target/v31/bench", "cases": 13, "raw_samples": 1339, "elapsed_s": 253.68}
+- 20:21:14 【C V3.1 验收】WSL 下与 47a244f 交错对测。172 次 V/VF 校验、360 次 SysY 回归、103 组输出与 1339 条计时复核通过。原 10 个形状 V 和 VF 相对 V3.0 的几何平均加速比分别为 1.093× 和 1.206×。复现命令 bash sysycompiler/testbench/stage_c/reproduce.sh。详见 doc/C阶段交付-V3.1.md 和 sysycompiler/testbench/stage_c/v31_results/。

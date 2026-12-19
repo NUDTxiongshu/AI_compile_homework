@@ -1,0 +1,16 @@
+tensor fusion diagnostic report
+nodes:
+  %0 (Input): Rejected(InputNode)
+  %1 (Input): Rejected(InputNode)
+  %2 (Input): Rejected(InputNode)
+  %3 (Input): Rejected(InputNode)
+  %4 (Input): Rejected(InputNode)
+  %5 (MatMul): EligibleProducer { consumer: 6, consumer_op: BiasAdd }
+  %6 (BiasAdd): EligibleProducer { consumer: 7, consumer_op: Relu }
+  %7 (Relu): Rejected(UnsupportedConsumer { consumer: 8, consumer_op: MatMul, slot: 0 })
+  %8 (MatMul): EligibleProducer { consumer: 9, consumer_op: BiasAdd }
+  %9 (BiasAdd): Rejected(OutputProtected)
+maximal_chains (2):
+  tail=%7 -> FusedMatMul { has_bias: true, has_relu: true } operands=[0, 1, 2] eliminate=[6, 5] saved_temp_bytes=8192
+  tail=%9 -> FusedMatMul { has_bias: true, has_relu: false } operands=[7, 3, 4] eliminate=[8] saved_temp_bytes=640
+total_saved_temp_bytes: 8832

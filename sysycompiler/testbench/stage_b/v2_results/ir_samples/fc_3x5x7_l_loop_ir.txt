@@ -1,0 +1,29 @@
+LoopProgram schedule=Tiled1x4(TileConfig { ti: 32, tj: 32, tk: 64 }) output=tensor_5 temp_bytes=168 total_buffer_bytes=480
+buffers:
+  tensor_0 Input shape=[3, 5] elements=15 bytes=60
+  tensor_1 Input shape=[5, 7] elements=35 bytes=140
+  tensor_2 Input shape=[7] elements=7 bytes=28
+  tensor_3 Temp shape=[3, 7] elements=21 bytes=84
+  tensor_4 Temp shape=[3, 7] elements=21 bytes=84
+  tensor_5 Output shape=[3, 7] elements=21 bytes=84
+kernels:
+  [0] read_input tensor_0
+  [1] read_input tensor_1
+  [2] read_input tensor_2
+  [3] matmul tensor_3 = tensor_0 @ tensor_1 shape=[3, 5, 7] epilogue=none (post-reduction K==5)
+      for i in [0..3) step=1 [Spatial] // row within tile
+      for j_vec in [0..4) step=4 [Spatial] // 1x4 contiguous-j main loop (Stage C 4xFP32 NEON candidate)
+      for k in [0..5) step=1 [Reduction] // inner reduction (X[i,k] broadcast x W[k,j..j+4] contiguous)
+      for j_tail in [4..7) step=1 [Spatial] // scalar tail (3 cols)
+      vec_hint: eligible=true axis=j lanes=4 stride=1 main=[0..4) tail=3 disjoint_out=true lhs=Broadcast rhs=Contiguous out=Contiguous fma_contract=false
+  [4] elemwise tensor_4 = bias(tensor_2)( tensor_3 ) shape=[3, 7]
+      for i in [0..3) step=1 [Spatial] // row
+      for j_vec in [0..4) step=4 [Spatial] // 4-wide contiguous-j main loop
+      for j_tail in [4..7) step=1 [Spatial] // scalar tail (3 cols)
+      vec_hint: eligible=true axis=j lanes=4 stride=1 main=[0..4) tail=3 disjoint_out=true lhs=Contiguous bias=Contiguous out=Contiguous fma_contract=false
+  [5] elemwise tensor_5 = relu( tensor_4 ) shape=[3, 7]
+      for i in [0..3) step=1 [Spatial] // row
+      for j_vec in [0..4) step=4 [Spatial] // 4-wide contiguous-j main loop
+      for j_tail in [4..7) step=1 [Spatial] // scalar tail (3 cols)
+      vec_hint: eligible=true axis=j lanes=4 stride=1 main=[0..4) tail=3 disjoint_out=true lhs=Contiguous out=Contiguous fma_contract=false
+  [6] write_output tensor_5

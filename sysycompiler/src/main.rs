@@ -21,13 +21,23 @@ fn parse_arguments() -> HashMap<String, String> {
         let arg = args[i].as_str();
         if arg == "-tensor" {
             args_map.insert("tensor".into(), String::new());
-        } else if arg == "-tensor-ir" || arg == "-tensor-analysis" {
-            let Some(file) = args.get(i + 1) else {
-                eprintln!("{arg} requires an output file");
+        } else if arg == "-tensor-ir"
+            || arg == "-tensor-analysis"
+            || arg == "-tensor-fuse-report"
+            || arg == "-loop-ir"
+            || arg == "-tensor-opt"
+            || arg == "-tensor-tile"
+        {
+            let Some(val) = args.get(i + 1) else {
+                eprintln!("{arg} requires a value");
                 std::process::exit(2);
             };
-            args_map.insert(arg[1..].to_string(), file.clone());
+            args_map.insert(arg[1..].to_string(), val.clone());
             i += 1;
+        } else if let Some(val) = arg.strip_prefix("-tensor-opt=") {
+            args_map.insert("tensor-opt".into(), val.to_string());
+        } else if let Some(val) = arg.strip_prefix("-tensor-tile=") {
+            args_map.insert("tensor-tile".into(), val.to_string());
         } else if arg == "-ast" {
             args_map.insert(String::from("ast"), args[i + 1].to_string());
             i += 1;
@@ -48,9 +58,13 @@ fn parse_arguments() -> HashMap<String, String> {
             println!("[Compiler of Syntax干饭人] Usage:");
             println!("[Compiler of Syntax干饭人]    compiler [options] source_file");
             println!("[Compiler of Syntax干饭人] Options:");
-            println!("    -tensor : Lower a tensor program to scalar IR and ARM");
-            println!("    -tensor-ir <file> : Parse a tensor program and emit its graph");
+            println!("    -tensor : Lower a tensor program to scalar IR and ARM (default: T baseline)");
+            println!("    -tensor-opt <t|t0|f|l|fl|v|vf> : Select tensor pipeline (v = NEON, vf = NEON with FP contraction)");
+            println!("    -tensor-tile <Ti,Tj,Tk> : Override tile sizes for l/fl/v/vf (default: 32,32,64; Tj % 4 == 0)");
+            println!("    -tensor-ir <file> : Parse a tensor program and emit its (post-pass) graph");
             println!("    -tensor-analysis <file> : Emit tensor dependencies and static costs");
+            println!("    -tensor-fuse-report <file> : Emit read-only fusion diagnostic report");
+            println!("    -loop-ir <file> : Emit Stage B Loop IR and Stage C vectorize hints");
             println!("[Compiler of Syntax干饭人]    -ast <file>  : Output the AST to a file");
             println!("[Compiler of Syntax干饭人]    -ir <file>   : Output the IR to a file");
             println!(
@@ -284,12 +298,50 @@ fn main() -> Result<()> {
     let output_file = args.get("o"); // 输出文件名
 
     let mut src = std::fs::read_to_string(source.unwrap())?; // 读取源文件内容
-    let mut ir = if args.contains_key("tensor") || args.contains_key("tensor-ir")
+    let tensor_mode = args.contains_key("tensor")
+        || args.contains_key("tensor-ir")
         || args.contains_key("tensor-analysis")
-    {
+        || args.contains_key("tensor-fuse-report")
+        || args.contains_key("loop-ir")
+        || args.contains_key("tensor-opt")
+        || args.contains_key("tensor-tile");
+    let mut ir = if tensor_mode {
+        let opt_mode = args.get("tensor-opt").map(|s| s.as_str()).unwrap_or("t");
+        let (use_loop_ir, enable_fusion, enable_tiling) = match opt_mode {
+            "t" | "T" => (false, false, false),
+            "t0" | "T0" => (true, false, false),
+            "f" | "F" => (true, true, false),
+            "l" | "L" => (true, false, true),
+            "fl" | "FL" | "v" | "V" | "vf" | "VF" => (true, true, true),
+            other => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("unknown -tensor-opt mode `{other}` (expected t|t0|f|l|fl|v|vf)"),
+                ));
+            }
+        };
+        let neon = matches!(opt_mode, "v" | "V" | "vf" | "VF");
+        let tile_cfg = if let Some(spec) = args.get("tensor-tile") {
+            frontend::loop_ir::TileConfig::parse(spec)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
+        } else {
+            frontend::loop_ir::TileConfig::default()
+        };
+
         let mut graph = frontend::tensor::parse(&src)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        let analysis = frontend::tensor::pass::run(&mut graph, &[])
+        let pre_analysis = frontend::tensor::pass::run(&mut graph, &[frontend::tensor::fusion::diagnostic_pass])
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        if let Some(path) = args.get("tensor-fuse-report") {
+            let report = frontend::tensor::fusion::diagnose(&graph, &pre_analysis);
+            std::fs::write(path, report.to_string())?;
+        }
+        let passes: &[frontend::tensor::pass::Pass] = if enable_fusion {
+            &[frontend::tensor::fusion::dce_pass, frontend::tensor::fusion::fuse_pass]
+        } else {
+            &[]
+        };
+        let analysis = frontend::tensor::pass::run(&mut graph, passes)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         if let Some(path) = args.get("tensor-analysis") {
             std::fs::write(path, analysis.to_string())?;
@@ -297,12 +349,40 @@ fn main() -> Result<()> {
         if let Some(path) = args.get("tensor-ir") {
             std::fs::write(path, graph.to_string())?;
         }
-        if (args.contains_key("tensor-ir") || args.contains_key("tensor-analysis"))
-            && !emit_s && emit_ir.is_none() && emit_asm.is_none()
-        {
+        let schedule = if enable_tiling {
+            frontend::loop_ir::ScheduleKind::Tiled1x4(tile_cfg)
+        } else {
+            frontend::loop_ir::ScheduleKind::Default
+        };
+        let need_loop_prog = use_loop_ir || args.contains_key("loop-ir");
+        let loop_prog = if need_loop_prog {
+            let mut prog = frontend::loop_ir::LoopProgram::from_graph(&graph, schedule)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            if neon {
+                frontend::ir::vector::plan(&mut prog, opt_mode.eq_ignore_ascii_case("vf"));
+            }
+            if let Some(path) = args.get("loop-ir") {
+                std::fs::write(path, prog.to_string())?;
+            }
+            Some(prog)
+        } else {
+            None
+        };
+        let dump_only = (args.contains_key("tensor-ir")
+            || args.contains_key("tensor-analysis")
+            || args.contains_key("tensor-fuse-report")
+            || args.contains_key("loop-ir"))
+            && !emit_s
+            && emit_ir.is_none()
+            && emit_asm.is_none();
+        if dump_only {
             return Ok(());
         }
-        frontend::tensor_lower::lower(&graph)
+        if use_loop_ir {
+            frontend::loop_lower::lower(loop_prog.as_ref().unwrap(), neon)
+        } else {
+            frontend::tensor_lower::lower(&graph)
+        }
     } else {
         src = frontend::lalrpop::macro_replace::replace_macros(src.as_str());
         insert_my_lib(&mut src);
@@ -341,7 +421,9 @@ fn main() -> Result<()> {
         }
         backend::instrction_schedule::schedule(&mut mctx, 1024);
 
-        let asm = mctx.get_asm();
+        let mut asm = mctx.get_asm();
+        backend::neon::emit(&mut asm, &ir.vector_regions);
+        backend::neon::emit_tails(&mut asm, &ir.scalar_tails);
 
         let mut output_file_name = output_file;
         if emit_asm.is_some() {

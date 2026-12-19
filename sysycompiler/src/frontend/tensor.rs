@@ -8,6 +8,7 @@ lalrpop_mod!(grammar, "/frontend/grammar.rs");
 mod verify;
 mod rewrite;
 pub mod analysis;
+pub mod fusion;
 pub mod pass;
 
 struct Decl {
@@ -23,7 +24,17 @@ enum Expr {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Op { Input, MatMul, BiasAdd, Relu }
+pub enum Op {
+    Input,
+    MatMul,
+    BiasAdd,
+    Relu,
+    /// Fused MatMul with optional row-broadcast BiasAdd and/or post-reduction ReLU.
+    /// Operands: [X, W] if !has_bias, or [X, W, bias] if has_bias.
+    FusedMatMul { has_bias: bool, has_relu: bool },
+    /// Fused BiasAdd followed by ReLU. Operands: [X, bias].
+    FusedBiasRelu,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DType { F32 }
